@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkyCast Weather</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;500;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:Outfit,system-ui,sans-serif;color:#fff;min-height:100vh;background:linear-gradient(#1565c0,#4f9fe0) fixed}
+body.night{background-image:linear-gradient(#070b24,#27346b)}
+body.cloudy{background-image:linear-gradient(#45566b,#76879a)}
+body.rain,body.storm{background-image:linear-gradient(#1c2836,#43566b)}
+body.snow,body.fog{background-image:linear-gradient(#4f627a,#8496aa)}
+#sky{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+main{position:relative;max-width:900px;margin:auto;padding:20px 14px}
+form{display:flex;gap:8px}
+input,button{font:inherit;color:#fff;border:1px solid #fff6;border-radius:30px;background:#0004;padding:12px 18px}
+input{flex:1;min-width:0}input::placeholder{color:#fffb}
+button{cursor:pointer}
+#status{text-align:center;padding:16px;min-height:56px}
+.glass{background:#0004;backdrop-filter:blur(10px);border-radius:22px;padding:18px;margin-bottom:14px}
+#now{text-align:center}
+.temp{font-size:clamp(5rem,22vw,8rem);font-weight:300;line-height:1.1}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+.grid div{background:#0004;border-radius:16px;padding:14px}
+.grid b{display:block;font-size:1.35rem;font-weight:500}
+h2{font-size:1.1rem;font-weight:500;margin-bottom:10px}
+#hours{display:flex;gap:18px;overflow-x:auto;text-align:center}
+#hours div{min-width:48px}
+.day{display:grid;grid-template-columns:1fr 40px 1fr 1fr;padding:10px 0;border-top:1px solid #fff3;text-align:right}
+.day span:first-child{text-align:left}
+#data{display:none}
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<main>
+<form id="f">
+<input id="city" placeholder="Enter a city name" aria-label="City name" required>
+<button>Search</button><button type="button" id="unit">°F</button>
+</form>
+<p id="status"></p>
+<div id="data">
+<section class="glass" id="now"></section>
+<section class="grid" id="details"></section>
+<section class="glass"><h2>Next 24 hours</h2><div id="hours"></div></section>
+<section class="glass"><h2>7-day forecast</h2><div id="week"></div></section>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let data,place,fahr=false,scene='clear',parts=[],req=0;
+
+function info(code,day=1){
+  if(code===0)return[day?'☀️':'🌙','Clear sky',day?'clear':'night'];
+  if(code<=2)return[day?'⛅':'☁️','Partly cloudy',day?'clear':'night'];
+  if(code===3)return['☁️','Overcast','cloudy'];
+  if(code<=48)return['🌫️','Fog','fog'];
+  if(code>=95)return['⛈️','Thunderstorm','storm'];
+  if((code>=71&&code<=77)||code===85||code===86)return['❄️','Snow','snow'];
+  return['🌧️',code<=57?'Drizzle':'Rain','rain'];
+}
+const t=c=>Math.round(fahr?c*9/5+32:c)+'°';
+async function get(url){const r=await fetch(url);if(!r.ok)throw new Error();return r.json()}
+
+async function search(name){
+  const id=++req;$('status').textContent='Loading…';
+  try{
+    const g=await get('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+encodeURIComponent(name));
+    if(!g.results){if(id===req)$('status').textContent='City not found. Check the spelling and try again.';return}
+    const p=g.results[0];
+    const d=await get(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&timezone=auto&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max`);
+    if(id!==req)return;
+    data=d;place=p;render();$('status').textContent='Updated '+d.current.time.slice(11)+' local time';
+    try{localStorage.setItem('city',name)}catch{}
+  }catch{if(id===req)$('status').textContent='Could not load the weather. Check your internet and search again.'}
+}
+
+function render(){
+  const c=data.current,d=data.daily,h=data.hourly,[icon,label,sc]=info(c.weather_code,c.is_day);
+  setScene(sc);
+  $('data').style.display='block';
+  $('now').innerHTML='<h1></h1><div class="temp">'+t(c.temperature_2m)+'</div><p>'+icon+' '+label+'</p><p>Feels like '+t(c.apparent_temperature)+'</p>';
+  $('now').querySelector('h1').textContent=[place.name,place.country].filter(Boolean).join(', ');
+  const dirs=['N','NE','E','SE','S','SW','W','NW'];
+  $('details').innerHTML=[
+    ['💧 Humidity',c.relative_humidity_2m+'%'],
+    ['💨 Wind',c.wind_speed_10m+' km/h '+dirs[Math.round(c.wind_direction_10m/45)%8]],
+    ['🧭 Pressure',Math.round(c.surface_pressure)+' hPa'],
+    ['☁️ Cloud cover',c.cloud_cover+'%'],
+    ['🌧️ Precipitation',c.precipitation+' mm'],
+    ['🔆 Max UV today',d.uv_index_max[0]],
+    ['🌅 Sunrise',d.sunrise[0].slice(11)],
+    ['🌇 Sunset',d.sunset[0].slice(11)]
+  ].map(([k,v])=>`<div>${k}<b>${v}</b></div>`).join('');
+  const start=Math.max(0,h.time.findIndex(x=>x.slice(0,13)===c.time.slice(0,13)));
+  $('hours').innerHTML=h.time.slice(start,start+24).map((x,i)=>{const n=start+i;
+    return `<div>${x.slice(11,13)}h<br>${info(h.weather_code[n],h.is_day[n])[0]}<br>${t(h.temperature_2m[n])}<br><small>${h.precipitation_probability[n]??0}%</small></div>`}).join('');
+  $('week').innerHTML=d.time.map((x,i)=>{
+    const day=i?new Date(x+'T12:00').toLocaleDateString('en',{weekday:'long'}):'Today';
+    return `<div class="day"><span>${day}</span><span>${info(d.weather_code[i])[0]}</span><span>💧 ${d.precipitation_probability_max[i]??0}%</span><span>${t(d.temperature_2m_max[i])} / ${t(d.temperature_2m_min[i])}</span></div>`}).join('');
+}
+
+const cv=$('sky'),x=cv.getContext('2d');
+function setScene(s){
+  scene=s;document.body.className=s;
+  const n={rain:220,storm:260,snow:150,night:130,cloudy:9,fog:14,clear:3}[s];
+  parts=Array.from({length:n},()=>({x:Math.random(),y:Math.random(),s:.4+Math.random()}));
+}
+function cloud(px,py,r,a){
+  x.fillStyle=`rgba(255,255,255,${a})`;x.beginPath();
+  [[0,0,1],[1,-.5,1.2],[2.1,0,.9],[1,.2,1.1]].forEach(([dx,dy,k])=>{x.moveTo(px+dx*r+k*r,py+dy*r);x.arc(px+dx*r,py+dy*r,k*r,0,7)});
+  x.fill();
+}
+function draw(time){
+  const W=cv.width=innerWidth,H=cv.height=innerHeight;
+  if(scene==='clear'){
+    const g=x.createRadialGradient(W*.85,90,20,W*.85,90,160);
+    g.addColorStop(0,'#fff6b0');g.addColorStop(.3,'#ffcc33');g.addColorStop(1,'#ffcc3300');
+    x.fillStyle=g;x.fillRect(0,0,W,H);
+  }
+  if(scene==='night'){x.fillStyle='#f3f0d8';x.beginPath();x.arc(W*.85,90,34,0,7);x.fill()}
+  for(const p of parts){
+    if(scene==='rain'||scene==='storm'){
+      p.y=(p.y+.012*p.s)%1;x.strokeStyle='#bcd8ff88';x.beginPath();x.moveTo(p.x*W,p.y*H);x.lineTo(p.x*W-3,p.y*H+16*p.s);x.stroke();
+    }else if(scene==='snow'){
+      p.y=(p.y+.0015*p.s)%1;x.fillStyle='#fffc';x.beginPath();x.arc(p.x*W+Math.sin(time/900+p.s*9)*15,p.y*H,p.s*2.5,0,7);x.fill();
+    }else if(scene==='night'){
+      x.fillStyle=`rgba(255,255,255,${.5+.5*Math.sin(time/700+p.x*99)})`;x.fillRect(p.x*W,p.y*H,p.s*1.6,p.s*1.6);
+    }else{
+      p.x=(p.x+.0003*p.s)%1;
+      cloud(p.x*(W+300)-200,p.y*H*.7,30+p.s*30,scene==='clear'?.25:.18);
+    }
+  }
+  if(scene==='storm'&&Math.random()<.006){x.fillStyle='#fff9';x.fillRect(0,0,W,H)}
+  requestAnimationFrame(draw);
+}
+$('f').onsubmit=e=>{e.preventDefault();const v=$('city').value.trim();if(v)search(v)};
+$('unit').onclick=()=>{fahr=!fahr;$('unit').textContent=fahr?'°C':'°F';if(data)render()};
+setScene('clear');requestAnimationFrame(draw);
+let saved;try{saved=localStorage.getItem('city')}catch{}
+search(saved||'Nawabshah');
+</script>
+</body>
+</html>
+
